@@ -1455,6 +1455,14 @@
         return normalizeTeamHolidayName(value)
       }
 
+      export function isRestDate(date, teamHolidays = {}) {
+        const weekday = new Date(`${date}T00:00:00Z`).getUTCDay()
+        return weekday === 0
+          || weekday === 6
+          || getPublicHoliday(date) !== null
+          || normalizeTeamHolidayName(teamHolidays?.[date.slice(0, 7)]?.[date]) !== null
+      }
+
       export function applyLocalHolidayChange(room, month, date, value) {
         const nextRoom = cloneJson(room)
         if (value === null) {
@@ -1848,6 +1856,9 @@
               channel.close()
             }
           },
+          async getHolidays(roomId) {
+            return readRoom(roomId)?.holidays ?? {}
+          },
           async setHoliday(roomId, month, date, value) {
             const room = readRoom(roomId)
             if (!room) throw new Error('Room not found')
@@ -1934,6 +1945,9 @@
               method: 'PATCH',
               body: JSON.stringify(buildScheduleRangePatch(dates, memberId, value)),
             })
+          },
+          async getHolidays(roomId) {
+            return (await request(['rooms', roomId, 'holidays'])) ?? {}
           },
           async setHoliday(roomId, month, date, value) {
             const path = holidayPath(roomId, month, date)
@@ -2862,26 +2876,35 @@
           }
           const memberId = selectedMemberId
           const schedule = serializeMemberSchedule(nextValue)
-          const previousSchedules = cloneJson(schedules)
-          const visibleMonth = monthKey(year, monthIndex)
-          schedules = applyScheduleRangeToMonth(
-            schedules,
-            dates,
-            memberId,
-            schedule,
-            visibleMonth,
-          )
+          let previousSchedules = null
           saving = true
           rangeError = ''
-          renderGrid()
           renderEditor()
           try {
+            if (schedule?.training) {
+              const holidays = await repository.getHolidays(roomId)
+              dates = dates.filter((date) => !isRestDate(date, holidays))
+              if (dates.length === 0) {
+                rangeError = '주말·휴일을 빼면 교육을 넣을 날이 없어요.'
+                return false
+              }
+            }
+            previousSchedules = cloneJson(schedules)
+            schedules = applyScheduleRangeToMonth(
+              schedules,
+              dates,
+              memberId,
+              schedule,
+              monthKey(year, monthIndex),
+            )
+            renderGrid()
+            renderEditor()
             await repository.setScheduleRange(roomId, dates, memberId, schedule)
             showToast(`${dates.length}일 ${successLabel}을 저장했어요.`)
             resetRangeEditor()
             return true
           } catch {
-            schedules = previousSchedules
+            if (previousSchedules !== null) schedules = previousSchedules
             rangeError = '기간 일정을 저장하지 못했어요. 다시 시도해 주세요.'
             showToast(rangeError)
             return false
