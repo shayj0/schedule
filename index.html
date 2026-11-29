@@ -1363,6 +1363,8 @@
         return Object.keys(schedule).length > 0 ? schedule : null
       }
 
+      const MAX_SCHEDULE_RANGE_DAYS = 366
+
       export function buildDateRange(startDate, endDate) {
         const parseDate = (value) => {
           const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value))
@@ -1376,7 +1378,7 @@
         const endTimestamp = parseDate(endDate)
         const dayCount = Math.floor((endTimestamp - startTimestamp) / 86_400_000) + 1
         if (dayCount < 1) throw new RangeError('종료일은 시작일 이후로 선택해 주세요.')
-        if (dayCount > 31) throw new RangeError('연속 일정은 최대 31일까지 등록할 수 있어요.')
+        if (dayCount > MAX_SCHEDULE_RANGE_DAYS) throw new RangeError('연속 일정은 최대 1년까지 등록할 수 있어요.')
         return Array.from({ length: dayCount }, (_, index) => (
           new Date(startTimestamp + index * 86_400_000).toISOString().slice(0, 10)
         ))
@@ -1385,6 +1387,12 @@
       function offsetDateKey(value, dayOffset) {
         const [year, month, day] = value.split('-').map(Number)
         return new Date(Date.UTC(year, month - 1, day + dayOffset)).toISOString().slice(0, 10)
+      }
+
+      export function formatRangeEndLabel(startDate, endDate) {
+        const [endYear, endMonth, endDay] = endDate.split('-')
+        const yearLabel = endYear === startDate.slice(0, 4) ? '' : `${endYear}년 `
+        return `${yearLabel}${Number(endMonth)}월 ${Number(endDay)}일`
       }
 
       export function buildScheduleRangePatch(dates, memberId, value) {
@@ -2515,11 +2523,9 @@
         const renderEditor = () => {
           const day = Number(selectedDate.slice(-2))
           const hasRangeEndDate = /^\d{4}-\d{2}-\d{2}$/.test(rangeEndDate)
-          const rangeEndMonth = hasRangeEndDate ? Number(rangeEndDate.slice(5, 7)) : null
-          const rangeEndDay = hasRangeEndDate ? Number(rangeEndDate.slice(-2)) : null
           selectedDateElement.textContent = rangeMode
             ? hasRangeEndDate
-              ? `${monthIndex + 1}월 ${day}일~${rangeEndMonth}월 ${rangeEndDay}일`
+              ? `${monthIndex + 1}월 ${day}일~${formatRangeEndLabel(selectedDate, rangeEndDate)}`
               : `${monthIndex + 1}월 ${day}일~종료일 선택`
             : `${monthIndex + 1}월 ${day}일`
           editorPerson.textContent = selectedMemberId
@@ -2540,7 +2546,7 @@
           })
           rangeEndField.hidden = !rangeMode
           rangeEndInput.min = selectedDate
-          rangeEndInput.max = offsetDateKey(selectedDate, 30)
+          rangeEndInput.max = offsetDateKey(selectedDate, MAX_SCHEDULE_RANGE_DAYS - 1)
           rangeEndInput.value = rangeEndDate
           rangeEndInput.disabled = saving
           rangeMessage.hidden = !rangeMode
