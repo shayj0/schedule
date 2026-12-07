@@ -467,6 +467,53 @@
         line-height: 18px;
       }
 
+      .member-add-button {
+        flex: 0 0 auto;
+        width: 36px;
+        min-height: 36px;
+        border: 1px dashed var(--line-strong);
+        border-radius: 7px;
+        color: var(--muted);
+        background: #fff;
+        font-size: 16px;
+        line-height: 1;
+      }
+
+      .member-add-button[aria-expanded="true"] {
+        border-style: solid;
+        border-color: #78a9c8;
+        color: #235b7d;
+        background: #e6f2fa;
+      }
+
+      .member-add-editor {
+        margin: 0 16px 13px;
+        border: 1px solid #b9d4e6;
+        border-radius: 8px;
+        padding: 11px;
+        background: #f4f9fd;
+      }
+
+      .member-add-editor label {
+        display: block;
+        margin-bottom: 6px;
+        color: #235b7d;
+        font-size: 11px;
+        font-weight: 700;
+      }
+
+      .member-add-editor input {
+        width: 100%;
+        height: 40px;
+        border: 1px solid var(--line-strong);
+        border-radius: 7px;
+        padding: 0 10px;
+        color: var(--ink);
+        background: #fff;
+      }
+
+      .member-add-editor input[aria-invalid="true"] { border-color: var(--danger); }
+
       .calendar-wrap {
         border-top: 1px solid var(--line);
         border-left: 1px solid var(--line);
@@ -493,13 +540,6 @@
         --schedule-badge-padding-block: 0px;
       }
 
-      .calendar-grid:is([data-member-count="5"], [data-member-count="6"]) {
-        --schedule-lane-gap: 0px;
-        --schedule-badge-font-size: 6px;
-        --schedule-badge-line-height: 1.1;
-        --schedule-badge-padding-block: 0px;
-      }
-
       .weekday {
         display: grid;
         min-width: 0;
@@ -516,10 +556,13 @@
 
       .day-cell {
         --day-inline-padding: 4px;
+        --day-cell-height: 70px;
+        /* One four-person lane plus its 1px gap, so extra lanes never shrink the others. */
+        --schedule-lane-pitch: 9.75px;
         position: relative;
         display: block;
         min-width: 0;
-        height: 70px;
+        height: calc(var(--day-cell-height) + var(--extra-schedule-lanes, 0) * var(--schedule-lane-pitch));
         overflow: visible;
         border: 0;
         border-right: 1px solid var(--line);
@@ -617,17 +660,6 @@
 
       .calendar-grid:is([data-member-count="3"], [data-member-count="4"]) .schedule-lanes {
         height: calc(100% - 21px);
-        margin-top: 0;
-      }
-
-      .calendar-grid:is([data-member-count="5"], [data-member-count="6"]) .day-heading,
-      .calendar-grid:is([data-member-count="5"], [data-member-count="6"]) .day-number {
-        height: 18px;
-        line-height: 18px;
-      }
-
-      .calendar-grid:is([data-member-count="5"], [data-member-count="6"]) .schedule-lanes {
-        height: calc(100% - 18px);
         margin-top: 0;
       }
 
@@ -1069,9 +1101,12 @@
           padding-inline: 44px;
         }
 
+        .member-picker { flex-wrap: wrap; }
+
         .day-cell {
           --day-inline-padding: 6px;
-          height: 88px;
+          --day-cell-height: 88px;
+          --schedule-lane-pitch: 13.25px;
           padding-block: 7px;
         }
         .calendar-grid { --schedule-badge-font-size: 10px; }
@@ -1079,9 +1114,6 @@
           --schedule-badge-font-size: 8px;
           --schedule-badge-line-height: 1.1;
           --schedule-badge-padding-block: 1px;
-        }
-        .calendar-grid:is([data-member-count="5"], [data-member-count="6"]) {
-          --schedule-badge-font-size: 7px;
         }
         .status-editor { position: static; box-shadow: none; }
         .toast { bottom: 20px; }
@@ -1281,6 +1313,54 @@
         return Object.keys(fieldErrors).length > 0
           ? { ok: false, fieldErrors }
           : { ok: true, value: { title, names } }
+      }
+
+      const MAX_ROOM_MEMBERS = 10
+      const MEMBER_ID_PATTERN = /^m([1-9]|10)$/
+
+      export function planMemberAddition(members = {}, rawName = '') {
+        const existing = members ?? {}
+        const name = String(rawName ?? '').trim()
+        if (!name || name.length > 12) return { ok: false, error: '이름은 1~12자로 입력해 주세요.' }
+        const current = Object.values(existing)
+        if (current.length >= MAX_ROOM_MEMBERS) {
+          return { ok: false, error: `최대 ${MAX_ROOM_MEMBERS}명까지 함께 쓸 수 있어요.` }
+        }
+        const normalized = name.toLocaleLowerCase('ko-KR')
+        const isDuplicate = current.some((member) => (
+          String(member?.name ?? '').trim().toLocaleLowerCase('ko-KR') === normalized
+        ))
+        if (isDuplicate) return { ok: false, error: '이미 있는 이름이에요.' }
+
+        const slots = Array.from({ length: MAX_ROOM_MEMBERS }, (_, index) => index + 1)
+        const memberId = `m${slots.find((slot) => !Object.hasOwn(existing, `m${slot}`))}`
+        const orders = current.map((member) => member?.order).filter(Number.isInteger)
+        const nextOrder = Math.max(0, ...orders) + 1
+        const order = nextOrder <= MAX_ROOM_MEMBERS ? nextOrder : slots.find((slot) => !orders.includes(slot))
+        return { ok: true, memberId, member: { name, order } }
+      }
+
+      export function mergeAddedMembers(currentMembers = {}, incomingMembers = {}) {
+        const additions = Object.entries(incomingMembers ?? {}).filter(([memberId, member]) => (
+          !Object.hasOwn(currentMembers, memberId)
+          && MEMBER_ID_PATTERN.test(memberId)
+          && typeof member?.name === 'string'
+          && member.name.trim().length > 0
+          && Number.isFinite(member.order)
+        ))
+        if (additions.length === 0) return currentMembers
+        return {
+          ...currentMembers,
+          ...Object.fromEntries(additions.map(([memberId, member]) => [
+            memberId,
+            { name: member.name, order: member.order },
+          ])),
+        }
+      }
+
+      export function findUnknownMemberIds(daySchedules = {}, members = {}) {
+        const memberIds = Object.values(daySchedules ?? {}).flatMap((day) => Object.keys(day ?? {}))
+        return [...new Set(memberIds)].filter((memberId) => !Object.hasOwn(members, memberId))
       }
 
       export function monthKey(year, monthIndex) {
@@ -1524,20 +1604,32 @@
         }
       }
 
+      const BASE_SCHEDULE_LANES = 4
+
+      export function baseScheduleLaneCount(members = {}) {
+        return Math.max(2, Math.min(BASE_SCHEDULE_LANES, Object.keys(members).length))
+      }
+
       export function buildWeekScheduleLayout(cells = [], schedules = {}, members = {}) {
         const layouts = []
-        const laneCount = Math.max(2, Math.min(6, Object.keys(members).length))
+        const weekBadges = cells.map((cell) => (
+          cell ? buildDayScheduleBadges(schedules[cell.key], members) : []
+        ))
+        const laneCount = Math.max(
+          baseScheduleLaneCount(members),
+          ...weekBadges.map((badges) => badges.length),
+        )
         const createEmptyLanes = () => Array.from({ length: laneCount }, () => null)
         let previousLanes = createEmptyLanes()
 
-        cells.forEach((cell) => {
+        cells.forEach((cell, cellIndex) => {
           if (!cell) {
             layouts.push({ lanes: createEmptyLanes(), hiddenCount: 0 })
             previousLanes = createEmptyLanes()
             return
           }
 
-          const badges = buildDayScheduleBadges(schedules[cell.key], members)
+          const badges = weekBadges[cellIndex]
           const lanes = createEmptyLanes()
           const displayedMemberIds = new Set()
 
@@ -1859,6 +1951,24 @@
           async getHolidays(roomId) {
             return readRoom(roomId)?.holidays ?? {}
           },
+          async addMember(roomId, name) {
+            const room = readRoom(roomId)
+            if (!room) throw new Error('Room not found')
+            const members = room.members ?? {}
+            const plan = planMemberAddition(members, name)
+            if (!plan.ok) return { ok: false, error: plan.error, members }
+            room.members = { ...members, [plan.memberId]: plan.member }
+            writeRoom(roomId, room)
+            if ('BroadcastChannel' in window) {
+              const channel = new BroadcastChannel(`tiny-schedule:${roomId}`)
+              channel.postMessage({ type: 'changed' })
+              channel.close()
+            }
+            return { ok: true, memberId: plan.memberId, members: room.members }
+          },
+          async getMembers(roomId) {
+            return readRoom(roomId)?.members ?? {}
+          },
           async setHoliday(roomId, month, date, value) {
             const room = readRoom(roomId)
             if (!room) throw new Error('Room not found')
@@ -1872,7 +1982,7 @@
         }
       }
 
-      function createFirebaseRepository(databaseUrl) {
+      export function createFirebaseRepository(databaseUrl) {
         const request = async (pathParts, options = {}) => {
           const response = await fetch(firebaseEndpoint(databaseUrl, pathParts), {
             ...options,
@@ -1948,6 +2058,26 @@
           },
           async getHolidays(roomId) {
             return (await request(['rooms', roomId, 'holidays'])) ?? {}
+          },
+          async addMember(roomId, name) {
+            for (let attempt = 0; attempt < 3; attempt += 1) {
+              const members = (await request(['rooms', roomId, 'members'])) ?? {}
+              const plan = planMemberAddition(members, name)
+              if (!plan.ok) return { ok: false, error: plan.error, members }
+              // Firebase accepts this write only while the slot is still empty, so no member is overwritten.
+              const response = await fetch(firebaseEndpoint(databaseUrl, ['rooms', roomId, 'members', plan.memberId]), {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', 'if-match': 'null_etag' },
+                body: JSON.stringify(plan.member),
+              })
+              if (response.status === 412) continue
+              if (!response.ok) throw new Error(`Firebase request failed: ${response.status}`)
+              return { ok: true, memberId: plan.memberId, members: { ...members, [plan.memberId]: plan.member } }
+            }
+            throw new Error('Member slots kept changing')
+          },
+          async getMembers(roomId) {
+            return (await request(['rooms', roomId, 'members'])) ?? {}
           },
           async setHoliday(roomId, month, date, value) {
             const path = holidayPath(roomId, month, date)
@@ -2288,6 +2418,15 @@
               <button class="month-button" type="button" id="next-month" aria-label="다음 달">›</button>
             </nav>
             <div class="member-picker" aria-label="내 이름 선택"></div>
+            <div class="member-add-editor" id="member-add-editor" hidden>
+              <label for="new-member-name">추가할 사람 이름</label>
+              <input id="new-member-name" maxlength="12" autocomplete="off" placeholder="예: 민지" aria-describedby="new-member-error">
+              <p class="custom-error" id="new-member-error"></p>
+              <div class="custom-actions">
+                <button class="text-button" type="button" data-member-action="close">닫기</button>
+                <button class="text-button" type="button" data-member-action="save">추가</button>
+              </div>
+            </div>
             <section class="calendar-wrap" aria-label="월간 일정">
               <div class="weekdays" aria-hidden="true">
                 <span class="weekday">일</span><span class="weekday">월</span><span class="weekday">화</span>
@@ -2379,6 +2518,11 @@
         const customSaveButton = root.querySelector('[data-custom-action="save"]')
         const customDeleteButton = root.querySelector('[data-custom-action="delete"]')
         const customCloseButton = root.querySelector('[data-custom-action="close"]')
+        const memberAddEditor = root.querySelector('#member-add-editor')
+        const newMemberInput = root.querySelector('#new-member-name')
+        const newMemberErrorElement = root.querySelector('#new-member-error')
+        const memberAddSaveButton = root.querySelector('[data-member-action="save"]')
+        const memberAddCloseButton = root.querySelector('[data-member-action="close"]')
         const today = new Date()
         const storageKey = `tiny-schedule:selected-member:${roomId}`
         const storedMemberId = localStorage.getItem(storageKey)
@@ -2390,6 +2534,14 @@
         let teamHolidays = {}
         let unsubscribeMonth = () => {}
         let unsubscribeHolidays = () => {}
+        const viewEvents = new AbortController()
+        const checkedUnknownMemberIds = new Set()
+        let memberRefreshRunning = false
+        let memberRefreshAgain = false
+        let memberPanelOpen = false
+        let memberDraft = ''
+        let memberError = ''
+        let memberAdding = false
         let saving = false
         let rangeMode = false
         let rangeEndDate = selectedDate
@@ -2452,14 +2604,127 @@
             })
             memberPicker.append(button)
           })
+          const isFull = Object.keys(room.members).length >= MAX_ROOM_MEMBERS
+          const addButton = createElement('button', 'member-add-button', '＋')
+          addButton.type = 'button'
+          addButton.title = isFull ? `최대 ${MAX_ROOM_MEMBERS}명까지 함께 쓸 수 있어요` : '사람 추가'
+          addButton.setAttribute('aria-label', addButton.title)
+          addButton.setAttribute('aria-controls', 'member-add-editor')
+          addButton.setAttribute('aria-expanded', String(memberPanelOpen))
+          addButton.disabled = isFull || memberAdding
+          addButton.addEventListener('click', () => {
+            if (memberPanelOpen) {
+              closeMemberEditor()
+              return
+            }
+            memberPanelOpen = true
+            memberError = ''
+            renderMembers()
+            newMemberInput.focus()
+          })
+          memberPicker.append(addButton)
+          memberAddEditor.hidden = !memberPanelOpen
+          if (newMemberInput.value !== memberDraft) newMemberInput.value = memberDraft
+          newMemberInput.disabled = memberAdding
+          newMemberInput.setAttribute('aria-invalid', String(Boolean(memberError)))
+          newMemberErrorElement.textContent = memberError
+          memberAddSaveButton.disabled = memberAdding
+          memberAddCloseButton.disabled = memberAdding
+        }
+
+        const focusMemberAddButton = () => memberPicker.querySelector('.member-add-button')?.focus()
+
+        const closeMemberEditor = () => {
+          if (memberAdding) return
+          memberPanelOpen = false
+          memberDraft = ''
+          memberError = ''
+          renderMembers()
+          focusMemberAddButton()
+        }
+
+        const applyMembers = (incomingMembers) => {
+          const nextMembers = mergeAddedMembers(room.members, incomingMembers)
+          if (nextMembers === room.members) return
+          room.members = nextMembers
+          renderMembers()
+          renderGrid()
+          renderEditor()
+        }
+
+        // One-off reads instead of a third live stream: Firebase serves HTTP/1.1 and browsers
+        // allow only 6 open connections per host, shared by every open calendar tab.
+        const refreshMembers = async () => {
+          if (memberRefreshRunning) {
+            memberRefreshAgain = true
+            return
+          }
+          memberRefreshRunning = true
+          try {
+            do {
+              memberRefreshAgain = false
+              applyMembers(await repository.getMembers(roomId))
+            } while (memberRefreshAgain)
+          } catch {
+            // Keep the current list; the next focus or unknown schedule tries again.
+          } finally {
+            memberRefreshRunning = false
+          }
+        }
+
+        const refreshMembersForUnknownSchedules = () => {
+          const unknownIds = findUnknownMemberIds(schedules, room.members)
+            .filter((memberId) => !checkedUnknownMemberIds.has(memberId))
+          if (unknownIds.length === 0) return
+          unknownIds.forEach((memberId) => checkedUnknownMemberIds.add(memberId))
+          refreshMembers()
+        }
+
+        const addMember = async () => {
+          if (memberAdding) return
+          const plan = planMemberAddition(room.members, memberDraft)
+          if (!plan.ok) {
+            memberError = plan.error
+            renderMembers()
+            newMemberInput.focus()
+            return
+          }
+          memberAdding = true
+          memberError = ''
+          renderMembers()
+          try {
+            const result = await repository.addMember(roomId, memberDraft)
+            applyMembers(result.members)
+            if (!result.ok) {
+              memberError = result.error
+              return
+            }
+            const message = `${result.members[result.memberId].name}님을 추가했어요.`
+            memberPanelOpen = false
+            memberDraft = ''
+            showToast(message)
+            announce(message)
+          } catch {
+            memberError = '사람을 추가하지 못했어요. 다시 시도해 주세요.'
+          } finally {
+            memberAdding = false
+            renderMembers()
+            if (memberPanelOpen) newMemberInput.focus()
+            else focusMemberAddButton()
+          }
         }
 
         const renderGrid = () => {
           monthTitle.textContent = `${year}년 ${monthIndex + 1}월`
           calendarGrid.replaceChildren()
-          const memberCount = Math.max(2, Math.min(6, Object.keys(room.members).length))
-          calendarGrid.dataset.memberCount = String(memberCount)
-          calendarGrid.style.setProperty('--schedule-lane-count', String(memberCount))
+          const baseLaneCount = baseScheduleLaneCount(room.members)
+          calendarGrid.dataset.memberCount = String(baseLaneCount)
+          calendarGrid.style.setProperty('--schedule-lane-count', String(baseLaneCount))
+          const applyWeekLaneCount = (element, laneCount) => {
+            if (laneCount <= baseLaneCount) return
+            element.style.setProperty('--schedule-lane-count', String(laneCount))
+            element.style.setProperty('--extra-schedule-lanes', String(laneCount - baseLaneCount))
+          }
           const monthCells = buildMonthGrid(year, monthIndex, today)
           const scheduleLayouts = []
           for (let weekStart = 0; weekStart < monthCells.length; weekStart += 7) {
@@ -2474,12 +2739,14 @@
               const emptyCell = createElement('span', 'day-cell empty')
               emptyCell.setAttribute('role', 'gridcell')
               emptyCell.setAttribute('aria-hidden', 'true')
+              applyWeekLaneCount(emptyCell, scheduleLayouts[cellIndex].lanes.length)
               calendarGrid.append(emptyCell)
               return
             }
             const button = createElement('button', 'day-cell')
             button.type = 'button'
             button.setAttribute('role', 'gridcell')
+            applyWeekLaneCount(button, scheduleLayouts[cellIndex].lanes.length)
             const publicHoliday = getPublicHoliday(cell.key)
             const teamHoliday = normalizeTeamHolidayName(teamHolidays[cell.key])
             const holidayLabel = combineHolidayLabels(publicHoliday, teamHoliday)
@@ -2718,6 +2985,7 @@
             onValue(value) {
               if (!subscriptionGuard.isCurrent(generation)) return
               schedules = value ?? {}
+              refreshMembersForUnknownSchedules()
               renderGrid()
               renderEditor()
             },
@@ -3028,12 +3296,32 @@
           customButton.focus()
         })
 
+        newMemberInput.addEventListener('input', () => {
+          memberDraft = newMemberInput.value
+          memberError = ''
+          newMemberInput.setAttribute('aria-invalid', 'false')
+          newMemberErrorElement.textContent = ''
+        })
+        newMemberInput.addEventListener('keydown', (event) => {
+          if (event.isComposing || event.keyCode === 229) return
+          if (event.key === 'Enter') {
+            event.preventDefault()
+            addMember()
+          } else if (event.key === 'Escape') {
+            event.preventDefault()
+            closeMemberEditor()
+          }
+        })
+        memberAddSaveButton.addEventListener('click', addMember)
+        memberAddCloseButton.addEventListener('click', closeMemberEditor)
+
         root.querySelector('#previous-month').addEventListener('click', () => changeMonth(-1))
         root.querySelector('#next-month').addEventListener('click', () => changeMonth(1))
         root.querySelector('#new-room').addEventListener('click', () => {
           subscriptionGuard.begin()
           unsubscribeMonth()
           unsubscribeHolidays()
+          viewEvents.abort()
           returnToCreation({
             currentUrl: location.href,
             replaceUrl: (url) => history.replaceState(null, '', url),
@@ -3055,9 +3343,14 @@
         renderGrid()
         renderEditor()
         subscribe()
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') refreshMembers()
+        }, { signal: viewEvents.signal })
+        window.addEventListener('focus', refreshMembers, { signal: viewEvents.signal })
         return () => {
           unsubscribeMonth()
           unsubscribeHolidays()
+          viewEvents.abort()
         }
       }
 
